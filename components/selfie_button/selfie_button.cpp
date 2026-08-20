@@ -234,6 +234,21 @@ void SelfieButton::loop() {
       }
     }
   }
+
+  // Keepalive: the remotes power-save-sleep after ~minutes of idle and the
+  // wake press only rebuilds the link — to a human that reads as "unpaired
+  // again" (2026-08-19, twice). GET_IDLE every 90s is harmless HID traffic
+  // that resets the clones' inactivity timer, so a bonded remote stays
+  // connected and every real press lands. Response arrives as an unhandled
+  // HIDH event; the handler's default case drops it silently.
+  const uint32_t kanow = millis();
+  if (kanow - this->last_keepalive_ms_ >= 90000) {
+    this->last_keepalive_ms_ = kanow;
+    for (auto &s : this->slots_) {
+      if (s.connected)
+        esp_bt_hid_host_get_idle(s.addr);
+    }
+  }
 }
 
 void SelfieButton::dump_config() {

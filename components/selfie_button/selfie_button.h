@@ -97,6 +97,7 @@ class SelfieButton : public Component {
   std::vector<DeviceSlot> slots_;
   QueueHandle_t queue_{nullptr};
   esp_bd_addr_t found_addr_{};
+  uint32_t last_keepalive_ms_{0};
   int pairing_slot_{-1};  // slot currently authorized to pair, -1 = none
   bool discovering_{false};
   bool bt_ready_{false};
