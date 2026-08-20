@@ -69,6 +69,7 @@ struct DeviceSlot {
   bool report_active{false};
   int64_t last_kb_us{0};
   uint32_t last_connect_attempt_ms{0};
+  uint32_t reconnect_backoff_ms{3000};
 };
 
 class SelfieButton : public Component {

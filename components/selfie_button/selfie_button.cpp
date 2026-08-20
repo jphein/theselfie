@@ -203,6 +203,11 @@ void SelfieButton::loop() {
         s.connected = false;
         if (s.connected_sensor != nullptr)
           s.connected_sensor->publish_state(false);
+        // arm host-side reconnect: many clones keep page scan alive in their
+        // "sleep", so the host can rebuild the link before a human presses
+        // anything (GET_IDLE keepalive did NOT stop the sleep timer, 2026-08-19)
+        s.last_connect_attempt_ms = millis();
+        s.reconnect_backoff_ms = 3000;
         break;
       }
       case NOTE_PRESS: {
@@ -233,6 +238,24 @@ void SelfieButton::loop() {
         s.last_connect_attempt_ms = millis();
       }
     }
+  }
+
+  // Host-initiated reconnect: paced pages toward bonded-but-disconnected
+  // remotes. Succeeds while the clone's page scan is still up (its "sleep"),
+  // making the sleep invisible; fails cheaply once it truly powers down —
+  // backoff caps at 5 min so the radio stays polite either way.
+  for (auto &s : this->slots_) {
+    if (!s.have_bond || s.connected || this->pairing_slot_ >= 0)
+      continue;
+    const uint32_t rnow = millis();
+    if (rnow - s.last_connect_attempt_ms < s.reconnect_backoff_ms)
+      continue;
+    s.last_connect_attempt_ms = rnow;
+    if (s.reconnect_backoff_ms < 300000)
+      s.reconnect_backoff_ms *= 2;
+    ESP_LOGD(TAG, "paging bonded remote (slot '%s', next backoff %us)",
+             s.slug.c_str(), s.reconnect_backoff_ms / 1000);
+    esp_bt_hid_host_connect(s.addr);
   }
 
   // Keepalive: the remotes power-save-sleep after ~minutes of idle and the
