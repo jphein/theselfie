@@ -203,6 +203,11 @@ void SelfieButton::loop() {
         s.connected = false;
         if (s.connected_sensor != nullptr)
           s.connected_sensor->publish_state(false);
+        // arm host-side reconnect: many clones keep page scan alive in their
+        // "sleep", so the host can rebuild the link before a human presses
+        // anything (GET_IDLE keepalive did NOT stop the sleep timer, 2026-08-19)
+        s.last_connect_attempt_ms = millis();
+        s.reconnect_backoff_ms = 3000;
         break;
       }
       case NOTE_PRESS: {
@@ -232,6 +237,39 @@ void SelfieButton::loop() {
         esp_bt_hid_host_connect(s.addr);
         s.last_connect_attempt_ms = millis();
       }
+    }
+  }
+
+  // Host-initiated reconnect: paced pages toward bonded-but-disconnected
+  // remotes. Succeeds while the clone's page scan is still up (its "sleep"),
+  // making the sleep invisible; fails cheaply once it truly powers down —
+  // backoff caps at 5 min so the radio stays polite either way.
+  for (auto &s : this->slots_) {
+    if (!s.have_bond || s.connected || this->pairing_slot_ >= 0)
+      continue;
+    const uint32_t rnow = millis();
+    if (rnow - s.last_connect_attempt_ms < s.reconnect_backoff_ms)
+      continue;
+    s.last_connect_attempt_ms = rnow;
+    if (s.reconnect_backoff_ms < 300000)
+      s.reconnect_backoff_ms *= 2;
+    ESP_LOGD(TAG, "paging bonded remote (slot '%s', next backoff %us)",
+             s.slug.c_str(), s.reconnect_backoff_ms / 1000);
+    esp_bt_hid_host_connect(s.addr);
+  }
+
+  // Keepalive: the remotes power-save-sleep after ~minutes of idle and the
+  // wake press only rebuilds the link — to a human that reads as "unpaired
+  // again" (2026-08-19, twice). GET_IDLE every 90s is harmless HID traffic
+  // that resets the clones' inactivity timer, so a bonded remote stays
+  // connected and every real press lands. Response arrives as an unhandled
+  // HIDH event; the handler's default case drops it silently.
+  const uint32_t kanow = millis();
+  if (kanow - this->last_keepalive_ms_ >= 90000) {
+    this->last_keepalive_ms_ = kanow;
+    for (auto &s : this->slots_) {
+      if (s.connected)
+        esp_bt_hid_host_get_idle(s.addr);
     }
   }
 }
